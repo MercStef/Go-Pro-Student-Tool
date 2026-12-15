@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GoPro Clip Copier</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#eef2f5;color:#17242f;font:18px/1.45 system-ui,Roboto,Arial,sans-serif}
+main{max-width:700px;margin:auto;padding:28px 18px 60px}
+h1{font-size:32px;line-height:1.15;margin:0 0 4px}
+.sub{margin:0 0 22px;color:#4a5c6a}
+section{background:#fff;border-radius:14px;padding:20px 22px;margin-bottom:14px}
+section.off{opacity:.5}
+h2{font-size:21px;margin:0 0 12px}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:13px 22px;background:#0b63a5;color:#fff;cursor:pointer}
+button:hover:enabled{background:#084d82}
+button:disabled{background:#c3ccd3;color:#4a5c6a;cursor:not-allowed}
+button.plain{background:none;color:#0b63a5;padding:8px 0;text-decoration:underline}
+button.plain:hover:enabled{background:none;color:#084d82}
+button.plain:disabled{color:#4a5c6a}
+:focus-visible{outline:3px solid #f2a100;outline-offset:2px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+#list{max-height:480px;overflow:auto;border:1px solid #c3ccd3;border-radius:10px}
+#list label{display:flex;align-items:center;gap:14px;padding:11px 14px;border-bottom:1px solid #e3e8ec;cursor:pointer}
+#list label:last-child{border:0}
+#list label:has(:checked){background:#e2f0fb}
+#list input{width:22px;height:22px;flex:none;accent-color:#0b63a5}
+.pic{width:128px;height:72px;flex:none!important;border-radius:6px;background:#dde4e9;color:#4a5c6a;font-size:14px;display:grid;place-items:center;overflow:hidden}
+.pic canvas{width:100%;height:100%;object-fit:cover;display:block}
+@media(max-width:480px){.pic{width:96px;height:54px}}
+#list b{display:block;overflow-wrap:anywhere}
+#list small{color:#4a5c6a;font-size:15px}
+#list span{flex:1;min-width:0}
+.name{display:block;font-weight:700;margin-bottom:6px}
+#folder{font:inherit;width:100%;padding:12px;border:2px solid #8797a3;border-radius:10px;margin-bottom:14px}
+.tip{margin:12px 0 0;font-size:16px;color:#4a5c6a}
+progress{width:100%;height:20px;accent-color:#0b63a5;margin-top:16px}
+.msg{margin:14px 0 0;white-space:pre-line}
+.msg:empty{display:none}
+.msg.bad{background:#fdecea;color:#8c1d13;border-radius:10px;padding:12px 14px}
+.msg.good{background:#e2f5e8;color:#12562b;border-radius:10px;padding:12px 14px;font-weight:700}
+</style></head><body><main>
+<h1>GoPro Clip Copier</h1>
+<p class="sub">Copy your clips from the stick to your computer.</p>
+<p id="stop" class="msg bad" role="alert" hidden style="margin:0 0 14px"></p>
+<section><h2>1. Plug in the stick and open it</h2>
+<button id="open">Open the stick</button><p id="openMsg" class="msg" role="status"></p></section>
+<section id="s2" class="off"><h2>2. Choose your files</h2>
+<div id="pick" hidden><div class="bar"><span id="count" role="status"></span><button id="all" class="plain">Select all</button></div><div id="list"></div></div></section>
+<section id="s3" class="off"><h2>3. Name your folder and copy</h2>
+<label class="name" for="folder">Folder name</label><input id="folder" maxlength="60" autocomplete="off" placeholder="Example: Zombie Film Clips" disabled>
+<button id="copy" disabled>Choose where to save</button>
+<p class="tip">Chrome may not let you pick Downloads or Documents. If that happens, open a folder inside it, or make a new one, and pick that.</p>
+<progress id="bar" max="1" value="0" aria-label="Copy progress" hidden></progress><p id="msg" class="msg" role="status"></p></section>
+</main><script>
+(()=>{'use strict';
+const $=id=>document.getElementById(id),video=/\.(mp4|mov)$/i,media=/\.(mp4|mov|jpe?g|png|heic|heif|dng|gpr)$/i;
+let stick=null,items=[],busy=false;
+const size=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?Math.round(n/1e6)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const files=n=>n+(n===1?' file':' files');
+const clean=s=>s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'').trim().replace(/[. ]+$/,'');
+const picked=()=>items.filter(x=>x.box.checked);
+function say(el,text,kind=''){el.textContent=text;el.className='msg '+kind}
+function blocked(text){$('stop').textContent=text;$('stop').hidden=false;$('open').disabled=true}
+function why(e){return e.name==='QuotaExceededError'?'There is not enough space to save these files. Choose fewer files or a different place.'
+ :e.name==='NotAllowedError'||e.name==='SecurityError'?'The computer did not allow that folder. Try again and choose Allow. If it still does not work, tell your teacher.'
+ :'Something stopped. Check that the stick is plugged in, open it again, and retry.'}
+if(window.top!==window.self)blocked('This page needs its own tab. Go back and open the link in a new tab.');
+else if(!window.showDirectoryPicker)blocked('This tool only works in Google Chrome or Microsoft Edge on a computer. Open it there, or ask your teacher for help.');
+
+function refresh(){
+ const p=picked(),has=items.length>0;
+ $('s2').classList.toggle('off',!has);$('pick').hidden=!has;$('s3').classList.toggle('off',!p.length);
+ $('count').textContent=p.length?files(p.length)+' chosen, '+size(p.reduce((a,x)=>a+x.file.size,0)):files(items.length)+' found';
+ $('all').textContent=has&&p.length===items.length?'Clear all':'Select all';
+ $('open').disabled=$('all').disabled=busy;$('folder').disabled=busy||!p.length;
+ $('copy').disabled=busy||!p.length||!clean($('folder').value);
+ for(const x of items)x.box.disabled=busy;
+}
+async function scan(dir,out){
+ const here=[],extra={};
+ for await(const h of dir.values()){
+  if(h.name.startsWith('.'))continue;
+  if(h.kind==='directory'){if(h.name!=='System Volume Information')await scan(h,out)}
+  else if(media.test(h.name)){const file=await h.getFile();if(file.size)here.push({file})}
+  else if(/\.(thm|lrv)$/i.test(h.name))extra[key(h.name)]=h}
+ // GoPro saves a small picture (THM) and a small video (LRV) next to each video.
+ for(const x of here)if(video.test(x.file.name)){x.thm=extra[key(x.file.name,'thm')];x.lrv=extra[key(x.file.name,'lrv')]}
+ out.push(...here);return out}
+// GX010001.MP4 goes with GX010001.THM and GL010001.LRV, so match on the number part.
+function key(name,ext){const dot=name.lastIndexOf('.');return name.slice(0,dot).toLowerCase().replace(/^g[xhl](?=\d{6})/,'')+'.'+(ext||name.slice(dot+1).toLowerCase())}
+
+function paint(src,w,h){const c=document.createElement('canvas');c.width=256;c.height=144;const k=Math.max(256/w,144/h);
+ c.getContext('2d').drawImage(src,(256-w*k)/2,(144-h*k)/2,w*k,h*k);return c}
+async function still(file){const b=await createImageBitmap(file,{resizeWidth:256,resizeQuality:'medium'});const c=paint(b,b.width,b.height);b.close();return c}
+function frame(file){return new Promise((res,rej)=>{
+ const v=document.createElement('video'),url=URL.createObjectURL(file.slice(0,file.size,'video/mp4'));
+ const end=(fn,x)=>{clearTimeout(t);v.onerror=v.onloadeddata=v.onseeked=null;v.removeAttribute('src');v.load();URL.revokeObjectURL(url);fn(x)};
+ const t=setTimeout(()=>end(rej,new Error('slow')),5000);
+ v.muted=true;v.preload='auto';v.onerror=()=>end(rej,new Error('cannot play'));
+ v.onloadeddata=()=>{if(!v.videoWidth)return end(rej,new Error('no picture'));v.currentTime=Math.min(1,v.duration/2||0)};
+ v.onseeked=()=>{try{end(res,paint(v,v.videoWidth,v.videoHeight))}catch(e){end(rej,e)}};v.src=url})}
+async function thumb(x){
+ const tries=video.test(x.file.name)?[x.thm&&(async()=>still(await x.thm.getFile())),x.lrv&&(async()=>frame(await x.lrv.getFile())),()=>frame(x.file)]:[()=>still(x.file)];
+ for(const go of tries)if(go)try{return await go()}catch{}
+ return null}
+// Make pictures one at a time, only for rows on the screen.
+let line=Promise.resolve();
+const eye=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){eye.unobserve(e.target);const x=e.target.item;
+ line=line.then(async()=>{if(!items.includes(x))return;const c=await thumb(x);if(c)x.pic.replaceChildren(c);else x.pic.textContent='No picture'})}});
+function draw(){
+ eye.disconnect();$('list').replaceChildren(...items.map(x=>{
+  const l=document.createElement('label'),s=document.createElement('span'),b=document.createElement('b'),m=document.createElement('small');
+  x.box=document.createElement('input');x.box.type='checkbox';x.box.onchange=()=>{say($('msg'),'');refresh()};
+  b.textContent=x.file.name;
+  m.textContent=(video.test(x.file.name)?'Video':'Photo')+', '+new Date(x.file.lastModified).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+', '+size(x.file.size);
+  x.pic=document.createElement('span');x.pic.className='pic';x.pic.setAttribute('aria-hidden','true');x.pic.item=x;eye.observe(x.pic);
+  s.append(b,m);l.append(x.box,x.pic,s);return l}));
+}
+$('open').onclick=async()=>{
+ let dir;try{dir=await showDirectoryPicker({id:'stick',mode:'read'})}catch(e){if(e.name!=='AbortError')say($('openMsg'),why(e),'bad');return}
+ busy=true;refresh();say($('openMsg'),'Looking for files…');say($('msg'),'');$('bar').hidden=true;
+ try{const found=await scan(dir,[]);stick=dir;items=found.sort((a,b)=>b.file.lastModified-a.file.lastModified||a.file.name.localeCompare(b.file.name));draw();
+  say($('openMsg'),items.length?'Stick opened. Newest files are first.':'No photos or videos here. Try again and choose the stick, or the DCIM folder on it.',items.length?'':'bad')}
+ catch(e){items=[];draw();say($('openMsg'),why(e),'bad')}
+ busy=false;refresh()};
+$('all').onclick=()=>{const on=picked().length<items.length;items.forEach(x=>x.box.checked=on);say($('msg'),'');refresh()};
+$('folder').oninput=refresh;
+
+async function same(a,b){if(a.size!==b.size)return false;const n=1048576;
+ for(const at of new Set([0,Math.max(0,Math.floor(a.size/2)),Math.max(0,a.size-n)])){
+  const [p,q]=(await Promise.all([a.slice(at,at+n).arrayBuffer(),b.slice(at,at+n).arrayBuffer()])).map(v=>new Uint8Array(v));
+  if(p.length!==q.length||p.some((v,i)=>v!==q[i]))return false}
+ return true}
+async function copyOne(dir,file,tick){
+ const dot=file.name.lastIndexOf('.');let name=file.name;
+ for(let i=2;;i++){let h;try{h=await dir.getFileHandle(name)}catch(e){if(e.name==='NotFoundError')break;throw e}
+  if(await same(file,await h.getFile())){tick(file.size);return}
+  name=file.name.slice(0,dot)+'_'+i+file.name.slice(dot)}
+ const h=await dir.getFileHandle(name,{create:true});let w;
+ try{w=await h.createWritable();const r=file.stream().getReader();
+  for(;;){const {done,value}=await r.read();if(done)break;await w.write(value);tick(value.length)}
+  await w.close();if(!await same(file,await h.getFile()))throw new Error('copy does not match')}
+ catch(e){try{await w?.abort()}catch{}try{await dir.removeEntry(name)}catch{}throw e}
+}
+$('copy').onclick=async()=>{
+ const name=clean($('folder').value),list=picked();let place;
+ try{place=await showDirectoryPicker({id:'save',mode:'readwrite',startIn:'downloads'})}catch(e){if(e.name!=='AbortError')say($('msg'),why(e),'bad');return}
+ busy=true;refresh();let ok=0,done=0;const total=list.reduce((a,x)=>a+x.file.size,0),bar=$('bar');bar.value=0;
+ try{
+  if(await stick.resolve(place)){say($('msg'),'That folder is on the stick. Choose a place on your computer.','bad');return}
+  const dir=await place.getDirectoryHandle(name,{create:true});bar.hidden=false;
+  for(const x of list){say($('msg'),'Copying '+(ok+1)+' of '+list.length+'. Keep the stick plugged in.');
+   await copyOne(dir,x.file,n=>{done+=n;bar.value=done/total});ok++}
+  bar.value=1;say($('msg'),'Done! '+files(ok)+' saved in “'+name+'” inside “'+place.name+'”.\nEject the stick before you pull it out.','good');
+ }catch(e){console.error(e);say($('msg'),(ok?files(ok)+' of '+list.length+' copied. ':'')+why(e),'bad')}
+ finally{busy=false;refresh()}};
+addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
+refresh();
+})();
+</script></body></html>
